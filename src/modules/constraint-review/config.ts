@@ -1,3 +1,4 @@
+import type { ObservabilityHub } from "../observability/telemetry";
 import type { ModelLedger, ConstraintVerdict } from "./contract";
 import { GEMINI_MODEL, GeminiModel } from "./gemini-model";
 import { ConstraintReviewService } from "./service";
@@ -5,6 +6,7 @@ import { ConstraintReviewService } from "./service";
 export function createConfiguredReviewer(options: {
   ledger: ModelLedger;
   env?: Record<string, string | undefined>;
+  observability?: ObservabilityHub;
   onDecision?: (decision: {
     constraint: string;
     method: ConstraintVerdict["method"];
@@ -19,6 +21,7 @@ export function createConfiguredReviewer(options: {
     return new ConstraintReviewService({
       modelOff: true,
       onDecision: options.onDecision,
+      observability: options.observability,
     });
   if ((env.GEMINI_MODEL ?? GEMINI_MODEL) !== GEMINI_MODEL)
     throw new Error(
@@ -50,5 +53,6 @@ export function createConfiguredReviewer(options: {
     timeoutMs,
     labBudgetMicros: Math.round(dollars * 1_000_000),
     onDecision: options.onDecision,
+    observability: options.observability,
   });
 }

@@ -1,0 +1,25 @@
+# LeeTKOB PA#5 Marking Access (DO NOT COMMIT `ACCESS.md` — keep only in the submission zip)
+
+Copy this file to `ACCESS.md` (already listed in `.gitignore`), replace every placeholder with dedicated marking-only accounts, and include `ACCESS.md` in the final `.zip` archive.
+
+## Public Deployment
+
+- **Web App & API URL (HTTPS):** `https://<your-public-domain>`
+- **Version Endpoint:** `https://<your-public-domain>/version`
+
+## Application Accounts (Marking-Only)
+
+| Role | Email | Password | Notes |
+| --- | --- | --- | --- |
+| Admin | `admin-marking@leetkob.example` | `<set-marking-password>` | Can create classes and assign TAs |
+| TA | `ta-marking@leetkob.example` | `<set-marking-password>` | Assigned to the marking class |
+| Student 1 | `student1-marking@leetkob.example` | `<set-marking-password>` | Enrolled in the marking class |
+| Student 2 | `student2-marking@leetkob.example` | `<set-marking-password>` | Enrolled in the marking class |
+
+## Read-Only Observability Access
+
+- **Dashboard, Logs, Traces & Alerts UI:** `https://<your-public-domain>/ops`
+- **Prometheus Metrics:** `https://<your-public-domain>/metrics`
+- **Auth Type:** HTTP Basic Auth (read-only)
+- **Username:** `observer`
+- **Password:** `<set-OBSERVER_PASSWORD>`

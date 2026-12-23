@@ -270,6 +270,7 @@ export class DrizzlePublishRepository implements PublishRepository {
       published: true,
       publishedAt: publication.publishedAt.toISOString(),
       grade: {
+        submissionId: grade.submissionId,
         baseScore: Number(grade.baseScore),
         score: Number(grade.score),
         gradeSource: grade.gradeSource,

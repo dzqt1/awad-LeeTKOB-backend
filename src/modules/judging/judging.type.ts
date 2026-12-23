@@ -4,6 +4,7 @@ import type {
   ConstraintReviewer,
   ConstraintVerdict,
 } from "../constraint-review/contract";
+import type { ObservabilityHub } from "../observability/telemetry";
 
 export type JudgeVerdict = "AC" | "WA" | "TLE" | "MLE" | "RE" | "CE";
 export type JudgeBundle = NonNullable<
@@ -61,6 +62,7 @@ export type JudgeWorkerOptions = {
   heartbeatMs: number;
   maxAttempts?: number;
   clock?: () => Date;
+  observability?: ObservabilityHub;
 };
 export type JudgeSource = Awaited<
   ReturnType<SubmissionJudgeSourceProvider["getJudgeSource"]>

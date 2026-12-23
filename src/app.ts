@@ -3,7 +3,7 @@ import { createReviewModule } from "./modules/constraint-review/queue.index";
 import { ReviewService } from "./modules/constraint-review/queue.service";
 import { DrizzleReviewRepository } from "./modules/constraint-review/queue.repository";
 import { createCorsPlugin } from "./plugins/cors.plugin";
-import { db } from "./db/db";
+import { db, pool } from "./db/db";
 import "dotenv/config";
 import { openapi } from "@elysia/openapi";
 import { createAuthModule } from "./modules/auth/auth.index";
@@ -23,6 +23,16 @@ import { SubmissionService } from "./modules/submissions/submission.service";
 import { createPublishModule } from "./modules/publish/publish.index";
 import { DrizzlePublishRepository } from "./modules/publish/publish.repository";
 import { PublishService } from "./modules/publish/publish.service";
+import { createAppealModule } from "./modules/appeal/index";
+import { DrizzleAppealRepository } from "./modules/appeal/repository";
+import { AppealService } from "./modules/appeal/service";
+import { createVersionModule } from "./modules/version/version.index";
+import { createUiModule } from "./modules/ui/ui.index";
+import { createObservabilityModule } from "./modules/observability/ops.index";
+import {
+  createDefaultObservabilityHub,
+  type ObservabilityHub,
+} from "./modules/observability/telemetry";
 
 interface AppDependencies {
   db?: typeof db;
@@ -31,6 +41,8 @@ interface AppDependencies {
   labService?: LabService;
   submissionService?: SubmissionService;
   publishService?: PublishService;
+  appealService?: AppealService;
+  observability?: ObservabilityHub;
 }
 const loadEnv = (name: string) => {
   const env = process.env[name];
@@ -40,6 +52,8 @@ const loadEnv = (name: string) => {
 
 export const createApp = (deps: AppDependencies = {}) => {
   const database = deps.db ?? db;
+  const observability =
+    deps.observability ?? createDefaultObservabilityHub("leetkob-api");
 
   const userRepository = new UserRepository(database);
   const userService = deps.userService ?? new UserService(userRepository);
@@ -63,10 +77,68 @@ export const createApp = (deps: AppDependencies = {}) => {
   const publishRepository = new DrizzlePublishRepository(database);
   const publishService =
     deps.publishService ?? new PublishService(publishRepository, labService);
+  const appealRepository = new DrizzleAppealRepository(database);
+  const appealService =
+    deps.appealService ?? new AppealService(appealRepository, labService);
+
+  const reqTimings = new WeakMap<Request, number>();
 
   return new Elysia()
+    .onRequest(({ request }) => {
+      reqTimings.set(request, performance.now());
+    })
+    .onAfterResponse(({ request, set, responseValue }) => {
+      const started = reqTimings.get(request) ?? performance.now();
+      const durationMs = Math.max(0, Math.round(performance.now() - started));
+      const url = new URL(request.url);
+      if (url.pathname.startsWith("/ops") || url.pathname === "/metrics") {
+        return;
+      }
+      const status =
+        typeof set.status === "number"
+          ? set.status
+          : responseValue instanceof Response
+            ? responseValue.status
+            : 200;
+
+      let submissionId: string | undefined;
+      if (
+        request.method === "POST" &&
+        url.pathname.endsWith("/submissions") &&
+        typeof set.headers.location === "string"
+      ) {
+        const match = set.headers.location.match(/\/submissions\/([^/]+)$/);
+        if (match) submissionId = match[1];
+      }
+
+      observability.recordHttpRequest({
+        method: request.method,
+        path: url.pathname,
+        status,
+        durationMs,
+        submissionId,
+      });
+
+      if (submissionId) {
+        const span = observability.startSpan({
+          traceId: submissionId,
+          submissionId,
+          name: "http.post_submission",
+          attrs: { method: request.method, path: url.pathname, status },
+        });
+        span.end(status < 400 ? "ok" : "error", { durationMs });
+        observability.logger.info("Submission accepted via HTTP", {
+          submissionId,
+          traceId: submissionId,
+          attrs: { status, durationMs },
+        });
+      }
+    })
     .use(createCorsPlugin())
     .use(openapi())
+    .use(createVersionModule())
+    .use(createUiModule())
+    .use(createObservabilityModule({ hub: observability, pool }))
     .use(
       createAuthModule({
         userProvider: userService,
@@ -103,6 +175,12 @@ export const createApp = (deps: AppDependencies = {}) => {
     .use(
       createPublishModule({
         publishService,
+        jwtAuth: jwtPlugins.jwtAuth,
+      }),
+    )
+    .use(
+      createAppealModule({
+        appealService,
         jwtAuth: jwtPlugins.jwtAuth,
       }),
     );

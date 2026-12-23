@@ -23,6 +23,7 @@ export type StudentGradeView = {
   published: boolean;
   publishedAt: string | null;
   grade: null | {
+    submissionId?: string | null;
     baseScore: number;
     score: number;
     gradeSource: string;

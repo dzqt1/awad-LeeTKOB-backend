@@ -13,6 +13,7 @@ import { parseAndValidateModelOutput } from "./schema-guardrail";
 import { ModelTimeoutError, withModelTimeout } from "./timeout-guardrail";
 import { reserveLabBudget } from "./cost-cap-guardrail";
 import { isFreeOfModelDeduction } from "./no-deduction-guardrail";
+import type { ObservabilityHub } from "../observability/telemetry";
 
 type DecisionLog = {
   submission?: string;
@@ -29,6 +30,7 @@ type ReviewOptions = {
   onDecision?: (decision: DecisionLog) => void;
   ledger?: ModelLedger;
   labBudgetMicros?: number;
+  observability?: ObservabilityHub;
 };
 
 function normalizeOutput(
@@ -81,7 +83,20 @@ export class ConstraintReviewService implements ConstraintReviewer {
   }
 
   async review(input: ReviewInput): Promise<ConstraintVerdict[]> {
+    const obs = this.options.observability;
+    const hardRuleSpan =
+      obs && input.submissionId
+        ? obs.startSpan({
+            traceId: input.submissionId,
+            submissionId: input.submissionId,
+            name: "review.hard_rules",
+            attrs: { constraintCount: input.constraints.length },
+          })
+        : undefined;
     const results = await checkHardRules(input.sourceCode, input.constraints);
+    hardRuleSpan?.end("ok", {
+      hardRuleDecided: results.filter((r) => r.method === "hard_rule").length,
+    });
     const modelOff = this.options.modelOff ?? process.env.MODEL_OFF === "1";
     let sanitized: Awaited<ReturnType<typeof sanitizeModelInput>> | undefined;
     for (const [index, result] of results.entries()) {
@@ -97,6 +112,17 @@ export class ConstraintReviewService implements ConstraintReviewer {
             verdict: "unsure",
             evidence: [],
           };
+          const modelSpan =
+            obs && input.submissionId
+              ? obs.startSpan({
+                  traceId: input.submissionId,
+                  submissionId: input.submissionId,
+                  name: "review.model_call",
+                  attrs: { constraint: result.constraint },
+                })
+              : undefined;
+          const modelStart = performance.now();
+          let timedOut = false;
           try {
             sanitized ??= await sanitizeModelInput(input);
             const prompt = {
@@ -154,13 +180,37 @@ export class ConstraintReviewService implements ConstraintReviewer {
               delete result.reason;
             } else result.reason = "model-output-invalid";
           } catch (error) {
-            result.reason =
-              error instanceof ModelTimeoutError
-                ? "model-timeout"
-                : error instanceof ModelProviderError
-                  ? error.reason
-                  : "model-unavailable";
+            timedOut = error instanceof ModelTimeoutError;
+            result.reason = timedOut
+              ? "model-timeout"
+              : error instanceof ModelProviderError
+                ? error.reason
+                : "model-unavailable";
           } finally {
+            const modelDurationMs = Math.round(performance.now() - modelStart);
+            const ok = !result.reason;
+            modelSpan?.end(ok ? "ok" : "error", {
+              model: usage?.model ?? "configured-model",
+              inputTokens: usage?.inputTokens,
+              outputTokens: usage?.outputTokens,
+              costMicros: usage?.estimatedCostMicros ?? 0,
+              verdict: result.verdict,
+              ...(result.reason ? { reason: result.reason } : {}),
+            });
+            if (modelCalled) {
+              obs?.recordModelCall({
+                submissionId: input.submissionId,
+                labId: input.labId,
+                model: usage?.model ?? "configured-model",
+                durationMs: modelDurationMs,
+                inputTokens: usage?.inputTokens,
+                outputTokens: usage?.outputTokens,
+                costMicros: usage?.estimatedCostMicros ?? 0,
+                ok,
+                timedOut,
+                reason: result.reason,
+              });
+            }
             if (reservation && this.options.ledger) {
               try {
                 await this.options.ledger.finish(reservation, {
@@ -177,6 +227,13 @@ export class ConstraintReviewService implements ConstraintReviewer {
           }
         }
       }
+      obs?.recordReviewOutcome({
+        submissionId: input.submissionId,
+        constraint: result.constraint,
+        method: result.method,
+        verdict: result.verdict,
+        reason: result.reason,
+      });
       this.options.onDecision?.({
         ...(input.submissionId ? { submission: input.submissionId } : {}),
         constraint: result.constraint,

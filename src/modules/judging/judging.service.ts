@@ -74,6 +74,20 @@ export class JudgeWorker {
         });
     }, this.options.heartbeatMs);
 
+    const obs = this.options.observability;
+    const workerStart = performance.now();
+    const workerSpan = obs?.startSpan({
+      traceId: claim.submissionId,
+      submissionId: claim.submissionId,
+      name: "worker.judge_submission",
+      attrs: { workerId: this.options.workerId, attempt: claim.attemptCount },
+    });
+    obs?.logger.info("Worker claimed judge job", {
+      submissionId: claim.submissionId,
+      traceId: claim.submissionId,
+      attrs: { judgeJobId: claim.judgeJobId, attempt: claim.attemptCount },
+    });
+
     try {
       const source = await this.sourceProvider.getJudgeSource(
         claim.submissionId,
@@ -81,10 +95,25 @@ export class JudgeWorker {
       if (!source) throw new JudgeInputError();
       const bundle = await this.labProvider.getJudgeBundle(source.labId);
       if (!bundle || bundle.labId !== source.labId) throw new JudgeInputError();
+
+      const sandboxSpan = obs?.startSpan({
+        traceId: claim.submissionId,
+        parentSpanId: workerSpan?.spanId,
+        submissionId: claim.submissionId,
+        name: "sandbox.judge",
+        attrs: { labId: source.labId, testCount: bundle.tests.length },
+      });
       const result = await this.runner.judge({
         sourceCode: source.sourceCode,
         bundle,
       });
+      sandboxSpan?.end("ok", { overallVerdict: result.overallVerdict });
+      obs?.logger.info("Sandbox judging completed", {
+        submissionId: claim.submissionId,
+        traceId: claim.submissionId,
+        attrs: { overallVerdict: result.overallVerdict },
+      });
+
       if (!validResult(result, bundle.tests.length)) {
         await this.repository.failClaim(
           claim,
@@ -92,6 +121,7 @@ export class JudgeWorker {
           this.now(),
           this.options.maxAttempts ?? 3,
         );
+        workerSpan?.end("error", { reason: "judge-result-invalid" });
         return true;
       }
       if (!leaseLost) {
@@ -135,13 +165,40 @@ export class JudgeWorker {
           )
             throw new ReviewResultError();
         }
-        if (!leaseLost)
+        if (!leaseLost) {
+          const storeSpan = obs?.startSpan({
+            traceId: claim.submissionId,
+            parentSpanId: workerSpan?.spanId,
+            submissionId: claim.submissionId,
+            name: "db.store_verdict",
+            attrs: { overallVerdict: result.overallVerdict },
+          });
           await this.repository.completeClaim(
             claim,
             result,
             this.now(),
             review,
           );
+          storeSpan?.end("ok");
+          const totalDurationMs = Math.round(performance.now() - workerStart);
+          workerSpan?.end("ok", {
+            overallVerdict: result.overallVerdict,
+            reviewCount: review.length,
+          });
+          obs?.logger.info("Submission verdict stored", {
+            submissionId: claim.submissionId,
+            traceId: claim.submissionId,
+            attrs: {
+              overallVerdict: result.overallVerdict,
+              durationMs: totalDurationMs,
+            },
+          });
+          await obs?.recordJudgeResult({
+            submissionId: claim.submissionId,
+            durationMs: totalDurationMs,
+            verdict: result.overallVerdict,
+          });
+        }
       }
     } catch (error) {
       const category =
@@ -152,6 +209,12 @@ export class JudgeWorker {
             : phase === "review"
               ? "constraint-review-unavailable"
               : "sandbox-unavailable";
+      workerSpan?.end("error", { category });
+      obs?.logger.error("Judge job failed", {
+        submissionId: claim.submissionId,
+        traceId: claim.submissionId,
+        attrs: { category },
+      });
       await this.repository.failClaim(
         claim,
         category,

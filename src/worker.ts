@@ -18,6 +18,9 @@ import { db, pool } from "./db/db";
 import { createConfiguredReviewer } from "./modules/constraint-review/config";
 import { DrizzleModelLedger } from "./modules/constraint-review/drizzle-model-ledger";
 import { PostgresReviewWriter } from "./modules/constraint-review/review-writer";
+import { createDefaultObservabilityHub } from "./modules/observability/telemetry";
+
+const observability = createDefaultObservabilityHub("leetkob-worker");
 
 const redisUrl = new URL(process.env.REDIS_URL ?? "redis://127.0.0.1:6379");
 const redisConnection = {
@@ -59,12 +62,25 @@ const judgeWorker = new JudgeWorker(
     },
     reviewer: createConfiguredReviewer({
       ledger: new DrizzleModelLedger(db),
-      onDecision: (decision) => console.info("Constraint review", decision),
+      observability,
+      onDecision: (decision) =>
+        observability.logger.info("Constraint review decision", {
+          submissionId: decision.submission,
+          traceId: decision.submission,
+          attrs: {
+            constraint: decision.constraint,
+            method: decision.method,
+            verdict: decision.verdict,
+            modelCalled: decision.modelCalled,
+            ...(decision.reason ? { reason: decision.reason } : {}),
+          },
+        }),
     }),
+    observability,
   },
 );
 const queue = new JudgeQueue(redisConnection);
-const dispatcher = new OutboxDispatcher(pool, queue);
+const dispatcher = new OutboxDispatcher(pool, queue, 2_000, observability);
 const consumer = createJudgeConsumer(judgeWorker, {
   connection: redisConnection,
   concurrency: Number(process.env.JUDGE_CONCURRENCY ?? 2),

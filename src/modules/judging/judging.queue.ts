@@ -1,5 +1,6 @@
 import { Queue, Worker, type JobsOptions, type WorkerOptions } from "bullmq";
 import type { Pool, PoolClient } from "pg";
+import type { ObservabilityHub } from "../observability/telemetry";
 import type { JudgeWorker } from "./judging.service";
 
 export const JUDGE_QUEUE_NAME = "leetkob-judge";
@@ -9,6 +10,7 @@ const RECOVERY_INTERVAL_MS = 2_000;
 export type JudgeQueuePayload = {
   judgeJobId: string;
   submissionId: string;
+  traceId?: string;
 };
 
 type OutboxRow = {
@@ -45,6 +47,7 @@ export class OutboxDispatcher {
     private readonly pool: Pool,
     private readonly queue: JudgeQueue,
     private readonly pollIntervalMs = RECOVERY_INTERVAL_MS,
+    private readonly observability?: ObservabilityHub,
   ) {}
 
   async start(): Promise<void> {
@@ -117,10 +120,22 @@ export class OutboxDispatcher {
         if (!job) {
           throw new Error("Outbox event has no corresponding judge job");
         }
+        const dispatchSpan = this.observability?.startSpan({
+          traceId: job.submissionId,
+          submissionId: job.submissionId,
+          name: "queue.dispatch",
+          attrs: { judgeJobId: job.judgeJobId },
+        });
         await this.queue.enqueue(
-          job,
+          { ...job, traceId: job.submissionId },
           Math.max(0, job.availableAt.getTime() - Date.now()),
         );
+        dispatchSpan?.end("ok");
+        this.observability?.logger.info("Dispatched submission to BullMQ", {
+          submissionId: job.submissionId,
+          traceId: job.submissionId,
+          attrs: { judgeJobId: job.judgeJobId },
+        });
         await client.query(
           `UPDATE outbox_events SET status = 'dispatched', dispatched_at = now(),
             attempt_count = attempt_count + 1, last_failure_code = NULL
