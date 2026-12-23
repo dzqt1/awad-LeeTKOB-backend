@@ -3,7 +3,8 @@
 ## 1. Public Deployment & Version
 
 - **Frontend Public HTTPS URL:** `https://my-repository-awad.vercel.app/`
-- **Version Endpoint:** `/version` (also exposed at `/api/v1/version` and rendered in the page footer of `/`)
+- **Backend Repository:** `https://github.com/dzqt1/awad-LeeTKOB-backend`
+- **Version Endpoint:** `/version` (also exposed at `/api/v1/version`)
 - **Health Endpoint:** `/health`
 - **Marking Accounts:** Stored in `ACCESS.md` inside the submission zip only (`ACCESS.md` is listed in `.gitignore` and never committed; see [`ACCESS.md.example`](ACCESS.md.example)).
 

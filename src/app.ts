@@ -27,7 +27,6 @@ import { createAppealModule } from "./modules/appeal/index";
 import { DrizzleAppealRepository } from "./modules/appeal/repository";
 import { AppealService } from "./modules/appeal/service";
 import { createVersionModule } from "./modules/version/version.index";
-import { createUiModule } from "./modules/ui/ui.index";
 import { createObservabilityModule } from "./modules/observability/ops.index";
 import {
   createDefaultObservabilityHub,
@@ -137,7 +136,6 @@ export const createApp = (deps: AppDependencies = {}) => {
     .use(createCorsPlugin())
     .use(openapi())
     .use(createVersionModule())
-    .use(createUiModule())
     .use(createObservabilityModule({ hub: observability, pool }))
     .use(
       createAuthModule({
